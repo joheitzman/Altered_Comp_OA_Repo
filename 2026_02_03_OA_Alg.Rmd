@@ -1,0 +1,922 @@
+---
+title: "Turf algae drive passive dissolution of coral skeletons under ocean acidification RMD"
+author: "Joshua Heitzman"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=TRUE}
+library(tidyverse)
+library(ggplot2)
+library(ggpubr)
+library(patchwork)
+library(lmerTest)
+library(rstatix)
+library(ggsignif)
+library(ggh4x)
+
+'%!in%' <- function(x,y)!('%in%'(x,y))
+
+Sys.setenv("LANGUAGE" = "en")
+```
+## Surface Area of all Colonies
+```{r}
+Alg_SA <- read.csv("Algae_Chl_AFDW.csv") %>% select(1:3,6,11) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko") %>%
+  rename(ID = Sample.ID)
+
+Coral_SA <- read.csv("Coral_Zoox_Prot_Chl.csv") %>% select(2:4,6,14) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko")
+
+SA_df <- full_join(Alg_SA, Coral_SA, by = c("ID", "Treatment", "Species", "Experiment"))%>%
+  { .[is.na(.)] <- 0; . } %>%
+  mutate(SA = Alg_SA + Coral_SA) %>%
+  filter(SA > 0)
+```
+
+
+## Physio Meas. w/Sig. Brackets
+```{r Physio w/sig bracket, fig.height = 7, fig.width = 6}
+## Comp Outcome Plot w/ Wilcox signif brackets
+Comp_Out.data_change <- read.csv("Competition_Outcome.csv") %>% select(1:4,9,10,11, 14) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Type = factor(Type, levels = c("Algae", "Coral"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Shimoda Aquaria", "Shikine Field", "Sesoko"), ordered = TRUE)) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  mutate(change = X._Change*100) %>%
+  filter(Type == "Algae") %>%
+  filter(Experiment != "Sesoko")
+
+comp_outcome.wilcox <- Comp_Out.data_change %>%
+  group_by(Species, Experiment) %>%
+  wilcox_test(change ~ Treatment) %>%
+  add_significance() %>%
+  mutate(y.position = 80)    # where to put brackets
+
+Comp_Outcome.plot <-
+  ggplot(Comp_Out.data_change, aes(x = Treatment, y = change, fill = Treatment)) +
+  geom_hline(yintercept = 0, color = "black") +
+  geom_boxplot(position = position_dodge(width = 1), 
+               outlier.size = 1, 
+               box.linewidth = .7, 
+               median.linewidth = 1, 
+               color = "black") +
+  ggh4x::facet_wrap2(~Species + Experiment, ncol = 1) +
+  scale_fill_manual(values = c("#009BFF", "#D10000")) +
+  ylab("Turf Coverage Change (%)") +
+  theme_pubr() +
+  scale_y_continuous(limits = c(-60,80), 
+                     expand = expansion(mult = c(0, 0.2)),
+                     breaks = scales::breaks_width(20)) +
+  stat_pvalue_manual(
+    comp_outcome.wilcox,
+    label = "p.signif",
+    tip.length = 0,
+    hide.ns = TRUE,
+    inherit.aes = FALSE, 
+    size = 4,
+    vjust = -0.01) +
+  scale_x_discrete(labels = c("Pr", "OA")) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(color = "transparent"),
+        panel.spacing.y = unit(0, "lines"),  # tighten spacing
+        axis.title.y = element_text(size = 10),
+        axis.text = element_text(size = 10),
+        axis.title.x = element_blank(),
+        axis.ticks.x = element_blank(), 
+        legend.position = "none",
+        legend.background = element_blank(),
+        legend.title = element_blank())
+
+## Accretion Plot w/ Wilcox signif brackets
+Accretion.data <- read.csv("Accretion_Rate.csv") %>% 
+  select(1:3,7,8) %>% 
+  mutate(ID = factor(Sample.ID)) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Shimoda Aquaria", "Shikine Field", "Sesoko"), ordered = TRUE)) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko") %>%
+  cbind(SA_df$SA) %>% rename(SA = "SA_df$SA") %>%
+  mutate(
+    Acc_Rate_mg_cm2_d = (Day_Rate / SA) * 1000,
+    Acc_Rate_umol_cm2_d = (Acc_Rate_mg_cm2_d / 100.0869) * 1000)
+  
+
+accretion.wilcox <- Accretion.data %>%
+  group_by(Species, Experiment) %>%
+  wilcox_test(Acc_Rate_mg_cm2_d ~ Treatment) %>%
+  add_significance() %>%
+  mutate(y.position = .12)   # where to put brackets
+
+Accretion.plot <-
+  ggplot(Accretion.data, aes(x = Treatment, y = Acc_Rate_mg_cm2_d, fill = Treatment)) +
+  geom_hline(yintercept = 0, color = "black") +
+  geom_boxplot(position = position_dodge(width = 1), 
+               outlier.size = 1, 
+               box.linewidth = .7, 
+               median.linewidth = 1, 
+               color = "black") +
+  ggh4x::facet_wrap2(~Species + Experiment, ncol = 1) +
+  scale_fill_manual(values = c("#009BFF", "#D10000")) +
+  ylab(expression("Accretion Rate (mg cm"^-2~"d"^-1~")")) +
+  theme_pubr() +
+  scale_y_continuous(limits = c(-2, 13),
+                     breaks = scales::breaks_width(2)) +
+  stat_pvalue_manual(
+    accretion.wilcox,
+    label = "p.signif",
+    tip.length = 0,
+    hide.ns = TRUE,
+    inherit.aes = FALSE, 
+    size = 4,
+    vjust = -0.01) +
+  scale_x_discrete(labels = c("Pr", "OA")) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(color = "transparent"),
+        panel.spacing.y = unit(0, "lines"),  # tighten spacing
+        axis.title.y = element_text(size = 10),
+        axis.text = element_text(size = 10),
+        axis.title.x = element_blank(),
+        axis.ticks.x = element_blank(), 
+        legend.position = "none",
+        legend.background = element_blank(),
+        legend.title = element_blank())
+
+
+## NCCR Plot w/ Wilcox signif brackets
+NCCR.data <- read.csv("Net_Comm_Calc_Combined.csv") %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Shimoda Aquaria", "Shikine Field", "Sesoko"), ordered = TRUE)) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko")
+
+NCCR.wilcox <- NCCR.data %>%
+  group_by(Species, Experiment) %>%
+  wilcox_test(perDay ~ Treatment) %>%
+  add_significance() %>%
+  mutate(y.position = 40)   # where to put brackets
+
+NCCR.plot <- 
+  ggplot(NCCR.data, aes(x = Treatment, y = perDay, fill = Treatment)) +
+  geom_hline(yintercept = 0, color = "black") +
+  geom_boxplot(position = position_dodge(width = 1), 
+               outlier.size = 1, 
+               box.linewidth = .7, 
+               median.linewidth = 1, 
+               color = "black") +
+  ggh4x::facet_wrap2(~Species + Experiment, ncol = 1) +
+  scale_fill_manual(values = c("#009BFF", "#D10000")) +
+  labs(y = bquote("Daily Net Community Calcification Rate" ~
+             "(" * mu * "mol CaCO"[3] ~ " cm"^-2 ~ " d"^-1 * ")")) +
+  theme_pubr() +
+  scale_y_continuous(limits = c(-30, 40), 
+                     expand = expansion(mult = c(0, 0.2)),
+                     breaks = scales::breaks_width(10)) +
+  stat_pvalue_manual(
+    NCCR.wilcox,
+    label = "p.signif",
+    tip.length = 0,
+    hide.ns = TRUE,
+    inherit.aes = FALSE, 
+    size = 4,
+    vjust = -0.01) +
+  scale_x_discrete(labels = c("Pr", "OA")) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(color = "transparent"),
+        panel.spacing.y = unit(0, "lines"),  # tighten spacing
+        axis.title.y = element_text(size = 10),
+        axis.text = element_text(size = 10),
+        axis.title.x = element_blank(),
+        axis.ticks.x = element_blank(), 
+        legend.position = "none",
+        legend.background = element_blank(),
+        legend.title = element_blank())
+
+
+# ggsave("20251021_Figures/Comp_Outcome.svg",plot = Comp_Outcome.plot,  height = 7, width = 4)
+# ggsave("20251021_Figures/Accretion.svg",plot = Accretion.plot,  height = 7, width = 2)
+# ggsave("20251021_Figures/NCCR.svg",plot = NCCR.plot, height = 7, width = 2)
+(Comp_Outcome.plot|Accretion.plot|NCCR.plot)
+# ggsave("20251021_Figures/Figure_1_plots.svg", height = 7, width = 6)
+```
+
+
+## Fig. - Physio Meas.
+```{r Physio Figure - Comp Outcome/Accretion/NCCR, fig.height = 3, fig.width = 3}
+## Comp Outcome Plot w/ Wilcox signif brackets
+Comp_Out.data_change <- read.csv("Competition_Outcome.csv") %>% select(1:4,9,10,11, 14) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Type = factor(Type, levels = c("Algae", "Coral"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  mutate(change = X._Change*100) %>%
+  filter(Type == "Algae") %>%
+  filter(Experiment != "Sesoko")
+
+Comp_Outcome.plot <-
+  ggplot(Comp_Out.data_change, aes(x = Treatment, y = change, fill = Treatment)) +
+  geom_hline(yintercept = 0, color = "black") +
+  geom_boxplot(outlier.size = 1, box.linewidth = .3, median.linewidth = .7, 
+               position = position_dodge(width = 1), color = "black") +
+  facet_wrap(~Species, ncol = 1, scales = "free") + 
+  scale_fill_manual(values = c("#009BFF", "#D10000")) +
+  ylab("Turf Coverage Change (%)") +
+  theme_pubr() +
+  scale_y_continuous(breaks = c(-50, -25, 0, 25, 50, 75)) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold.italic", size = 8),
+        axis.title.y = element_text(size = 10),
+        axis.text.y = element_text(size = 8),
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank(),
+        axis.ticks.x = element_blank(), 
+        legend.position = "none",
+        legend.background = element_blank(),
+        legend.title = element_blank(),
+        axis.line.x = element_blank())
+
+## Accretion Plot w/ Wilcox signif brackets
+Accretion.data <- read.csv("Accretion_Rate.csv") %>% filter(Sample.ID != "4A03"| Species != "Acropora") %>%
+  select(1:3,7,8) %>% 
+  mutate(ID = factor(Sample.ID)) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko")
+
+Accretion.plot <-
+  ggplot(Accretion.data, aes(x = Treatment, y = Day_Rate, fill = Treatment)) +
+  geom_hline(yintercept = 0, color = "black") +
+  geom_boxplot(outlier.size = 1, box.linewidth = .3, median.linewidth = .7, 
+               position = position_dodge(width = 1), color = "black") +
+  facet_wrap(~Species, ncol = 1, scales = "free") + 
+  scale_fill_manual(values = c("#009BFF", "#D10000")) +
+  ylab(expression("Accretion Rate (g d"^-1~")")) +
+  theme_pubr() +
+  scale_y_continuous(breaks = c(-0.04, 0, 0.04, 0.08, 0.12)) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold.italic", size = 8),
+        axis.title.y = element_text(size = 10),
+        axis.text.y = element_text(size = 8),
+        axis.title.x = element_blank(),
+        axis.text.x = element_blank(),
+        axis.ticks.x = element_blank(), 
+        legend.position = "none",
+        legend.background = element_blank(),
+        legend.title = element_blank(),
+        axis.line.x = element_blank())
+
+
+## NCCR Plot w/ Wilcox signif brackets
+NCCR.data <- read.csv("Net_Comm_Calc_Combined.csv") %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko")
+
+NCCR.plot <- 
+  ggplot(NCCR.data, aes(x = Treatment, y = perDay, fill = Treatment)) +
+  geom_hline(yintercept = 0, color = "black") +
+  geom_boxplot(outlier.size = 1, box.linewidth = .3, median.linewidth = .7, 
+               position = position_dodge(width = 1), color = "black") +
+  facet_wrap(~Species, ncol = 1, scales = "free") + 
+  scale_fill_manual(values = c("#009BFF", "#D10000")) +
+  labs(y = expression("Daily Net Comm. Calc. Rate (µmol CaCO  "[3] ~ " cm "^-2 ~ " d "^-1 * ")")) + 
+  theme_pubr() +
+  scale_y_continuous(breaks = c(-30, -15, 0, 15, 30, 45)) + 
+  theme(
+      panel.spacing = unit(1, "lines"),    
+      strip.background = element_blank(),
+      strip.text = element_text(face = "bold.italic", size = 8),
+      axis.title.y = element_text(size = 10),
+      axis.text.y = element_text(size = 8),
+      axis.title.x = element_blank(),
+      axis.text.x = element_blank(),
+      axis.ticks.x = element_blank(), 
+      legend.position = "none",
+      legend.background = element_blank(),
+      legend.title = element_blank(), 
+      axis.line.x = element_blank())
+
+
+# ggsave("20251021_Figures/Comp_Outcome_Combo.pdf",plot = Comp_Outcome.plot,  width = 2, height = 5)
+# ggsave("20251021_Figures/Accretion_Combo.png",plot = Accretion.plot,  width = 2, height = 5)
+# ggsave("20251021_Figures/NCCR_Combo.png",plot = NCCR.plot,  width = 2, height = 5)
+# Comp_Outcome.plot/Accretion.plot/NCCR.plot
+```
+
+## Fig. - Microsensors
+```{r Microsensor Figures, eval=FALSE, fig.height=7, fig.width=5, include=FALSE}
+Depth_Profiles.raw <- read.csv("Microsensor.csv") %>% select(1:9) %>%  drop_na() %>%
+  group_by(Treatment, Condition, Location, Depth, Species) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Location = factor(Location, levels = c("tissue", "interface_tissue", "interface_algae", "algae"),
+                                     labels = c("Coral Tissue", "Coral Tissue", "Turf Algae", "Turf Algae"))) %>%
+  mutate(Condition = factor(Condition, levels = c("Dark", "Light"))) %>% 
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine"),
+                                         labels = c("Aquaria", "Field"))) %>%
+  filter(between(Depth, 0, 200))
+
+Depth_Profiles_SI <- read.csv("Microsensor.csv") %>% select(1:9) %>%  drop_na() %>%
+  group_by(Treatment, Condition, Location, Depth, Species, Experiment) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE))%>%
+  mutate(Location = factor(Location, levels = c("tissue", "interface_tissue", "interface_algae", "algae"),
+                                     labels = c("Coral Tissue", "Coral Tissue", "Turf Algae", "Turf Algae"))) %>% 
+  mutate(Condition = factor(Condition, levels = c("Dark", "Light"))) %>% 
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine"),
+                                         labels = c("Aquaria", "Field"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(between(Depth, 0, 200)) %>%
+    summarise(n = n(), 
+            mean_pH = mean(pH),
+            se_pH = sd(pH)/sqrt(n),
+            mean_O2 = mean(O2),
+            se_O2 = sd(O2)/sqrt(n))
+
+# write.csv(Depth_Profiles_SI,"Output_Tables/Mean_SE_Microsensor.csv")
+
+SI_Microsensor_pH.plot <- 
+  ggplot(filter(Depth_Profiles_SI, Location == "Turf Algae"), 
+         aes(Depth, mean_pH , color = Treatment, shape = Condition, fill = Condition)) +
+    geom_hline(yintercept = 7.65, size = .5, color = "black", linetype = "dashed") +
+    geom_point(size = 1.5, alpha = 1) +
+    scale_color_manual(values = c("#009BFF", "#D10000")) +
+    scale_fill_manual(values = c("white","white","black", "black")) +
+    geom_errorbar(aes(ymin = mean_pH - se_pH, ymax = mean_pH + se_pH), width = 0, alpha = .5) + 
+    scale_y_continuous(breaks = c(7.4,7.6,7.8,8,8.2,8.4)) +
+    coord_flip() +
+    ylab(expression("Turf Algal Mat pH"[NBS])) +
+    scale_shape_manual(values=c(16,21))+
+    xlab("Depth (µm)") +
+    facet_grid2(cols = vars(Species), rows = vars(Experiment)) +
+    theme_pubr() +
+    theme(
+      panel.spacing = unit(1, "lines"),
+      legend.position = "none",
+      legend.title = element_blank(),
+      strip.background = element_blank(),
+      strip.text = element_text(size = 9),
+      strip.text.x = element_text(face = "italic"),
+      axis.title = element_text(size = 10),
+      axis.text = element_text(size = 8))
+
+SI_Microsensor_O2.plot <- 
+  ggplot(filter(Depth_Profiles_SI, Experiment == "Aquaria" & Location == "Turf Algae"), 
+         aes(Depth, mean_O2 , color = Treatment, shape = Condition, fill = Condition)) +
+    geom_hline(yintercept = 62.5, size = .5, color = "black", linetype = "dashed") +
+    geom_point(size = 1.5, alpha = 1) +
+    scale_color_manual(values = c("#009BFF", "#D10000")) +
+    scale_fill_manual(values = c("white","white","black", "black")) +
+    geom_errorbar(aes(ymin = mean_O2 - se_O2, ymax = mean_O2 + se_O2), width = 0, alpha = .5) + 
+    coord_flip() +
+    ylab(expression("Turf Algal Mat O"[2] ~"(µmol L"^-1 ~")")) +
+    scale_shape_manual(values=c(16,21))+
+    xlab("Depth (µm)") +
+    facet_grid2(cols = vars(Species), rows = vars(Experiment)) + 
+    theme_pubr() +
+    theme(
+      panel.spacing = unit(1, "lines"),
+      legend.position = "bottom",
+      legend.title = element_blank(),
+      strip.background = element_blank(),
+      strip.text = element_text(size = 9),
+      strip.text.x = element_text(face = "italic"),
+      axis.title = element_text(size = 10),
+      axis.text = element_text(size = 8))
+
+(SI_Microsensor_pH.plot/SI_Microsensor_O2.plot) + 
+  plot_annotation(tag_levels = "A") + 
+  plot_layout(heights = c(2,1))
+
+# ggsave(filename = "20251021_Figures/TURF_Microsensor_plot.svg", height = 7 , width = 5)
+
+
+
+SI_Microsensor_pH.plot <- 
+  ggplot(filter(Depth_Profiles_SI, Location == "Coral Tissue"), 
+         aes(Depth, mean_pH , color = Treatment, shape = Condition, fill = Condition)) +
+    geom_hline(yintercept = 7.65, size = .5, color = "black", linetype = "dashed") +
+    geom_point(size = 1.5, alpha = 1) +
+    scale_color_manual(values = c("#009BFF", "#D10000")) +
+    scale_fill_manual(values = c("white","white","black", "black")) +
+    geom_errorbar(aes(ymin = mean_pH - se_pH, ymax = mean_pH + se_pH), width = 0, alpha = .5) + 
+    scale_y_continuous(breaks = c(7.4,7.6,7.8,8,8.2,8.4)) +
+    coord_flip() +
+    ylab(expression("Coral Tissue pH"[NBS])) +
+    scale_shape_manual(values=c(16,21))+
+    xlab("Depth (µm)") +
+    facet_grid2(cols = vars(Species), rows = vars(Experiment)) +
+    theme_pubr() +
+    theme(
+      panel.spacing = unit(1, "lines"),
+      legend.position = "none",
+      legend.title = element_blank(),
+      strip.background = element_blank(),
+      strip.text = element_text(size = 9),
+      strip.text.x = element_text(face = "italic"),
+      axis.title = element_text(size = 10),
+      axis.text = element_text(size = 8))
+
+SI_Microsensor_O2.plot <- 
+  ggplot(filter(Depth_Profiles_SI, Experiment == "Aquaria" & Location == "Coral Tissue"), 
+         aes(Depth, mean_O2 , color = Treatment, shape = Condition, fill = Condition)) +
+    geom_hline(yintercept = 62.5, size = .5, color = "black", linetype = "dashed") +
+    geom_point(size = 1.5, alpha = 1) +
+    scale_color_manual(values = c("#009BFF", "#D10000")) +
+    scale_fill_manual(values = c("white","white","black", "black")) +
+    geom_errorbar(aes(ymin = mean_O2 - se_O2, ymax = mean_O2 + se_O2), width = 0, alpha = .5) + 
+    coord_flip() +
+    ylab(expression("Coral Tissue O"[2] ~"(µmol L"^-1 ~")")) +
+    scale_shape_manual(values=c(16,21))+
+    xlab("Depth (µm)") +
+    facet_grid2(cols = vars(Species), rows = vars(Experiment)) + 
+    theme_pubr() +
+    theme(
+      panel.spacing = unit(1, "lines"),
+      legend.position = "bottom",
+      legend.title = element_blank(),
+      strip.background = element_blank(),
+      strip.text = element_text(size = 9),
+      strip.text.x = element_text(face = "italic"),
+      axis.title = element_text(size = 10),
+      axis.text = element_text(size = 8))
+
+(SI_Microsensor_pH.plot/SI_Microsensor_O2.plot) + 
+  plot_annotation(tag_levels = "A") + 
+  plot_layout(heights = c(2,1))
+
+# ggsave(filename = "20251021_Figures/CORAL_Microsensor_plot.svg", height = 7 , width = 5)
+
+```
+
+## SI - Microsensor DFs
+```{r Microsensor Data Table}
+Depth_Profiles.raw <- read.csv("Microsensor.csv") %>% select(1:9) %>%  drop_na() %>%
+  group_by(Treatment, Condition, Location, Depth, Species) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Location = factor(Location, levels = c("tissue", "interface_tissue", "interface_algae", "algae"),
+                                     labels = c("Coral Tissue", "Coral Tissue", "Turf Algae", "Turf Algae"))) %>%
+  mutate(Condition = factor(Condition, levels = c("Dark", "Light"))) %>% 
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine"),
+                                         labels = c("Aquaria", "Field"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(between(Depth, 0, 200))
+
+df_1 <- Depth_Profiles.raw %>% filter(Depth == 0 & Location == "Coral Tissue" & Experiment == "Aquaria") %>%
+  group_by(Condition, Species) %>%
+  wilcox_test(pH ~ Treatment) %>%
+  add_significance() %>%
+  mutate(Location = "Coral Tissue") %>%
+  mutate(Experiment = "Aquaria")
+
+df_2 <- Depth_Profiles.raw %>% filter(Depth == 0 & Location == "Coral Tissue" & Experiment == "Field" & Species == "A. solitaryensis") %>%
+  group_by(Condition) %>%
+  wilcox_test(pH ~ Treatment) %>%
+  add_significance() %>%
+  mutate(Experiment = "Field") %>%
+  mutate(Location = "Coral Tissue") %>%
+  mutate(Species = "A. solitaryensis")
+
+df_3 <- Depth_Profiles.raw %>% filter(Depth == 0 & Location == "Turf Algae") %>%
+  group_by(Condition, Species, Experiment) %>%
+  wilcox_test(pH ~ Treatment) %>%
+  add_significance() %>%
+  mutate(Location = "Turf Algae")
+
+df_4 <- Depth_Profiles.raw %>% filter(Depth == 0 &  Experiment == "Aquaria") %>%
+  group_by(Condition, Species, Location) %>%
+  wilcox_test(O2 ~ Treatment) %>%
+  add_significance() %>%
+  mutate(Experiment = "Aquaria") %>%
+  mutate(measure = "O2")
+
+wilcox.all_microsensor <- 
+  plyr::rbind.fill(df_1, df_2, df_3) %>%
+  mutate(measure = "pH") %>%
+  plyr::rbind.fill(df_4)
+
+# write.csv(wilcox.all_microsensor, "Output_Tables/Statistics_Microsensor.csv")
+
+```
+
+## SI - All Physio Meas.
+```{r SI Physio - Coral-Turf Physio Data other}
+ACA.data <- read.csv("Algae_Chl_AFDW.csv") %>% select(1:3, 9:11, 13, 14) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  filter(Experiment != "Sesoko") %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  rename(ID = Sample.ID)
+
+CZPC.data <- read.csv("Coral_Zoox_Prot_Chl.csv") %>% select(2:4, 11:14) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko")
+
+FvFm.data <- read.csv("FvFm.csv") %>% select(1:6) %>% drop_na() %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko") %>%
+  group_by(ID, Treatment, Species, Type, Experiment) %>%
+  summarise(FvFm = mean(FvFm)) %>%
+  pivot_wider(names_from = Type, values_from = FvFm) %>%
+  rename(Turf_FvFm = Algae) %>%
+  rename(Coral_FvFm = Coral)
+
+Accretion.data.all <- read.csv("Accretion_Rate.csv") %>% 
+  select(1:3,7,8) %>% 
+  mutate(ID = factor(Sample.ID)) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine", "Sesoko"),
+                                         labels = c("Aquaria", "Field", "Sesoko"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(Experiment != "Sesoko") %>%
+  cbind(SA_df$SA) %>% rename(SA = "SA_df$SA") %>%
+  mutate(
+    Acc_Rate_mg_cm2_d = (Day_Rate / SA) * 1000,
+    Acc_Rate_umol_cm2_d = (Acc_Rate_mg_cm2_d / 100.0869) * 1000)
+
+
+All_Data_Combined <- Comp_Out.data_change %>% left_join(Accretion.data.all, by = c("ID", "Treatment", "Experiment", "Species")) %>%
+                         left_join(NCCR.data,  by = c("ID", "Treatment", "Experiment", "Species")) %>%
+  rename(comp_algae = change)  %>%
+  rename(accretion = Acc_Rate_mg_cm2_d) %>%
+  rename(NCCR = perDay) %>%
+  select(1:4, 8, 9, 13, 17) %>%
+  left_join(ACA.data, by = c("ID", "Treatment","Species")) %>%
+  left_join(CZPC.data, by = c("ID", "Treatment","Species")) %>%
+  rename(Turf_Chl_Conc_ug = Chl_cm2.x) %>%
+  rename(Turf_Biomass_g = AFDW_cm2) %>%
+  rename(Coral_Chl_Conc_ug = Chl_cm2.y) %>%
+  rename(Coral_Zoox_cells = Zoox_cm2) %>%
+  rename(Coral_Biomass_ug = Prot_cm2) %>%
+  left_join(FvFm.data,by = c("ID", "Treatment","Species")) %>%
+  select(1:10, 12:16, 19:20) %>%
+  rename(Experiment = Experiment.x)
+
+
+mean_se.all_physio <- 
+  pivot_longer(All_Data_Combined,
+             cols = 6:17,
+             names_to = "measure",
+             values_to = "values") %>%
+  group_by(Treatment, measure, Experiment, Species) %>% drop_na() %>%
+  summarise(n = n(),
+            mean = mean(values),
+            se = sd(values)/sqrt(n))
+
+# write.csv(mean_se.all_physio, "Output_Tables/Mean_SE_Physio.csv")
+
+df_a <- pivot_longer(All_Data_Combined,
+             cols = 6:17,
+             names_to = "measure",
+             values_to = "values") %>% 
+  filter(measure %!in% c("Coral_Chl_Conc_ug", "Coral_Zoox_cells", "Coral_Biomass_ug", "Coral_FvFm")) %>%
+  group_by(Experiment, measure, Species) %>%
+    wilcox_test(values ~ Treatment) %>%
+    add_significance()
+
+df_b <- pivot_longer(All_Data_Combined,
+             cols = 6:17,
+             names_to = "measure",
+             values_to = "values") %>% 
+  filter(measure %in% c("Coral_Chl_Conc_ug", "Coral_Zoox_cells", "Coral_Biomass_ug", "Coral_FvFm")) %>%
+  filter(Species == "A. solitaryensis") %>%
+  group_by(Experiment, measure) %>%
+    wilcox_test(values ~ Treatment) %>%
+    add_significance() %>%
+  mutate(Species = "A. solitaryensis")
+
+df_c <- pivot_longer(All_Data_Combined,
+            cols = 6:17,
+             names_to = "measure",
+             values_to = "values") %>% 
+  filter(measure %in% c("Coral_Chl_Conc_ug", "Coral_Zoox_cells", "Coral_Biomass_ug", "Coral_FvFm")) %>%
+  filter(Species == "P. heronensis" & Experiment == "Aquaria") %>%
+  group_by(measure) %>%
+    wilcox_test(values ~ Treatment) %>%
+    add_significance() %>%
+  mutate(Species = "P. heronensis") %>%
+  mutate(Experiment = "Aquaria")
+
+
+wilcox.all_physio <- plyr::rbind.fill(df_a, df_b, df_c)
+# write.csv(wilcox.all_physio, "Output_Tables/Statistics_Physio.csv")
+
+
+long.all_physio <- 
+  pivot_longer(All_Data_Combined,
+             cols = 6:17,
+             names_to = "measure",
+             values_to = "values") %>% drop_na() %>%
+  filter(measure %!in% c("AFDW_cm2_g", "Chl_per_AFDW")) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Aquaria", "Field"), ordered = TRUE))
+
+All_Physio_boxplot <-
+  long.all_physio %>%
+    mutate(measure = factor(measure, 
+             levels = c("comp_algae", "Turf_Biomass_g",
+                        "Turf_Chl_Conc_ug", "Turf_FvFm",
+                        "Coral_Biomass_ug", "Coral_Zoox_cells",
+                        "Coral_Chl_Conc_ug", "Coral_FvFm",
+                        "accretion", "NCCR"), 
+             labels = c("Turf Coverage Change (%)", "Turf Algae AF-DW (g cm^-2)",
+                        "Turf Algae Chl. Conc. (μg cm^-2)", "Turf FvFm",
+                        "Coral Protein Conc. (μg cm^-2)", "Coral Zoox. Density (cells cm^-2)",
+                        "Coral Chl. Conc. (μg cm^-2)", "Coral FvFm",
+                        "Accretion Rate (mg cm^-2 d^-1)", "Daily Net Comm. Calc. Rate (µmol CaCO3 cm^-2 d^-1)"), 
+             ordered = TRUE)) %>%
+    ggplot(aes(Species, values, fill = Treatment)) +
+      scale_fill_manual(values = c("#009BFF", "#D10000")) +
+      geom_hline(yintercept = 0, color = "black") +
+      geom_boxplot(outlier.size = 1, box.linewidth = .3, median.linewidth = .7, 
+               position = position_dodge(width = 1), color = "black") +
+      facet_nested_wrap(~measure + Experiment, scales = "free", ncol = 4) +
+      theme_pubr() +
+      theme(strip.background = element_blank(),
+          strip.text = element_text(face = "bold", size = 10),
+          axis.title.y = element_blank(),
+          axis.text = element_text(size = 8),
+          axis.title.x = element_blank(),
+          axis.text.x = element_text(size = 8, face = "italic"),
+          axis.ticks.x = element_blank(), 
+          legend.position = "bottom",
+          legend.background = element_blank(),
+          legend.title = element_blank(),
+          axis.line.x = element_blank())
+
+All_Physio_boxplot
+
+ggsave("20251021_Figures/SI_Figures/All_Physio_boxplot.png",plot = All_Physio_boxplot, height = 10, width = 10)
+```
+
+## SI - Microsensor
+```{r SI Microsensor Figures, eval=FALSE, fig.height=6, fig.width=10, include=FALSE}
+Depth_Profiles.raw <- read.csv("Microsensor.csv") %>% select(1:9) %>%  drop_na() %>%
+  group_by(Treatment, Condition, Location, Depth, Species) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Location = factor(Location, levels = c("tissue", "interface_tissue", "interface_algae", "algae"),
+                                     labels = c("Coral Tissue", "Coral Tissue", "Turf Algae", "Turf Algae"))) %>%
+  mutate(Condition = factor(Condition, levels = c("Dark", "Light"))) %>% 
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine"),
+                                         labels = c("Aquaria", "Field"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(between(Depth, 0, 200))
+
+Depth_Profiles_SI <- read.csv("Microsensor.csv") %>% select(1:9) %>%  drop_na() %>%
+  group_by(Treatment, Condition, Location, Depth, Species, Experiment) %>%
+  mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                            labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE))%>%
+  mutate(Location = factor(Location, levels = c("tissue", "interface_tissue", "interface_algae", "algae"),
+                                     labels = c("Coral Tissue", "Coral Tissue", "Turf Algae", "Turf Algae"))) %>% 
+  mutate(Condition = factor(Condition, levels = c("Dark", "Light"))) %>% 
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine"),
+                                         labels = c("Aquaria", "Field"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+  filter(between(Depth, 0, 200)) %>%
+    summarise(n = n(), 
+            mean_pH = mean(pH),
+            se_pH = sd(pH)/sqrt(n),
+            mean_O2 = mean(O2),
+            se_O2 = sd(O2)/sqrt(n))
+
+# write.csv(Depth_Profiles_SI,"Output_Tables/Mean_SE_Microsensor.csv")
+
+SI_Microsensor_pH.plot <- 
+  ggplot(Depth_Profiles_SI, 
+         aes(Depth, mean_pH , color = Treatment, shape = Condition, fill = Condition)) +
+    geom_hline(yintercept = 7.65, size = .5, color = "black", linetype = "dashed") +
+    geom_point(size = 1.5, alpha = 1) +
+    scale_color_manual(values = c("#009BFF", "#D10000")) +
+    scale_fill_manual(values = c("white","white","black", "black")) +
+    geom_errorbar(aes(ymin = mean_pH - se_pH, ymax = mean_pH + se_pH), width = 0, alpha = .5) + 
+    scale_y_continuous(breaks = c(7.4,7.6,7.8,8,8.2,8.4)) +
+    coord_flip() +
+    ylab(expression("Coral/Turf Alg. Surface pH"[NBS])) +
+    scale_shape_manual(values=c(16,21))+
+    xlab("Depth (µm)") +
+    facet_wrap2(~Experiment + Species + Location, ncol = 4) + 
+    theme_pubr() +
+    theme(
+      panel.spacing = unit(0.1, "lines"),
+      legend.position = "none",
+      legend.title = element_blank(),
+      strip.background = element_blank(),
+      strip.text = element_text(size = 9, margin = margin(t = 1, b = 1)),
+      axis.title = element_text(size = 10),
+      axis.text = element_text(size = 8))
+
+SI_Microsensor_O2.plot <- 
+  ggplot(filter(Depth_Profiles_SI, Experiment == "Aquaria"), 
+         aes(Depth, mean_O2 , color = Treatment, shape = Condition, fill = Condition)) +
+    geom_hline(yintercept = 62.5, size = .5, color = "black", linetype = "dashed") +
+    geom_point(size = 1.5, alpha = 1) +
+    scale_color_manual(values = c("#009BFF", "#D10000")) +
+    scale_fill_manual(values = c("white","white","black", "black")) +
+    geom_errorbar(aes(ymin = mean_O2 - se_O2, ymax = mean_O2 + se_O2), width = 0, alpha = .5) + 
+    coord_flip() +
+    ylab(expression("Coral/Turf Alg. Surface O"[2] ~"(µmol L"^-1 ~")")) +
+    scale_shape_manual(values=c(16,21))+
+    xlab("Depth (µm)") +
+    facet_wrap2(~Experiment + Species + Location, ncol = 4) + 
+    theme_pubr() +
+    theme(
+      panel.spacing = unit(0.1, "lines"),
+      legend.position = "bottom",
+      legend.title = element_blank(),
+      strip.background = element_blank(),
+      strip.text = element_text(size = 9, margin = margin(t = 1, b = 1)),
+      axis.title = element_text(size = 10),
+      axis.text = element_text(size = 8))
+
+(SI_Microsensor_pH.plot/SI_Microsensor_O2.plot) + 
+  plot_annotation(tag_levels = "A") + 
+  plot_layout(heights = c(2,1))
+
+# ggsave(filename = "20251021_Figures/SI_Figures/SI_Microsensor_plot.png", height = 8 , width = 10)
+
+```
+
+## O2 Flux
+```{r SI O2 Flux, fig.height = 4, fig.width = 8}
+O2_Flux.df <- 
+  read.csv("Microsensor.csv") %>% select(1:3,5:9) %>% drop_na() %>%
+  filter(Experiment == "Shimoda") %>%
+  filter(Depth %in% c(0, 100, 200)) %>%
+    mutate(Treatment = factor(Treatment, levels = c("Pr", "OA"), 
+                              labels = c("Present-Day", "High pCO2 (OA)"), ordered = TRUE)) %>%
+  mutate(Experiment = factor(Experiment, levels = c("Shimoda", "Shikine"),
+                                         labels = c("Aquaria", "Field"))) %>%
+  mutate(Species = factor(Species, levels = c("Acropora", "Porites"),
+                          labels = c("A. solitaryensis", "P. heronensis"))) %>%
+    mutate(Depth = as.factor(Depth)) %>%
+    # group_by(Coral_ID, Depth, Species, Treatment, Condition, Location, Experiment)  %>%
+    pivot_wider(names_from = Depth, values_from = O2) %>%
+  filter(Condition == "Dark") %>%
+  rename(d0 = "0") %>% rename(d100 = "100") %>% rename(d200 = "200") %>%
+  mutate(
+    Flux_0_100_umol_cm2_s = {
+      D <- 2.2327e-5   # cm^2 s^-1
+      dx <- 0.01       # 100 µm in cm
+      # Convert µmol L^-1 to mol cm^-3
+      C0   <- d0   * 1e-9
+      C100 <- d100 * 1e-9
+      dC_dx <- (C100 - C0) / dx
+      J_mol <- -D * dC_dx
+      J_mol * 1e6       # µmol cm^-2 s^-1
+      }) %>%
+  mutate(
+    Flux_100_200_umol_cm2_s = {
+      D <- 2.2327e-5   # cm^2 s^-1
+      dx <- 0.01       # 100 µm in cm
+      # Convert µmol L^-1 to mol cm^-3
+      C100   <- d100   * 1e-9
+      C200 <- d200 * 1e-9
+      dC_dx <- (C200 - C100) / dx
+      J_mol <- -D * dC_dx
+      J_mol * 1e6       # µmol cm^-2 s^-1
+      }) %>%
+    select(1:6, 10:11) %>%
+  mutate(Location = factor(Location, levels = c("tissue", "interface_tissue", "interface_algae", "algae"),
+                           labels = c("Coral Tissue", "Coral Tissue", "Turf Algae", "Turf Algae")))
+  
+# O2_Flux.df %>% group_by(Experiment, Species, Condition, Location, Treatment) %>%
+#     summarise(n = n(),
+#               mean_flux_100 = mean(Flux_0_100_umol_cm2_s),
+#               se_flux_100 = sd(Flux_0_100_umol_cm2_s)/sqrt(n),
+#               mean_flux_200 = mean(Flux_100_200_umol_cm2_s),
+#               se_flux_200 = sd(Flux_100_200_umol_cm2_s)/sqrt(n)) %>%
+#   write.csv("Output_Tables/O2_Flux_mean_se.csv")
+# 
+# 
+# O2_Flux.df %>% 
+#   pivot_longer(cols = 7:8,
+#                names_to = "Depth",
+#                values_to = "flux") %>%
+#     group_by(Experiment, Species, Condition, Location, Depth) %>%
+#       wilcox_test(flux ~ Treatment) %>%
+#       add_significance() %>%
+#   write.csv("Output_Tables/Statistics_O2_Flux.csv")
+  
+O2_Flux.df %>% 
+  pivot_longer(cols = 7:8,
+               names_to = "Depth",
+               values_to = "flux") %>%  
+ggplot(aes(x = Treatment, y = flux*1000, fill = Treatment)) +
+  geom_hline(yintercept = 0, color = "black") +
+  geom_boxplot(outlier.size = 1, box.linewidth = .3, median.linewidth = .7, 
+               position = position_dodge(width = 1), color = "black") +
+  facet_wrap(~Species + Depth + Location, ncol = 4, scales = "free") + 
+  scale_fill_manual(values = c("#009BFF", "#D10000")) +
+  labs(title = "Aquaria - O2 Flux from Microsensor Profiles", y = expression("Turf Algae Photosynthesis/Respiration (nmol O "[2]~"cm "^-2 ~ " s "^-1 * ")")) + 
+  theme_pubr() +
+    scale_x_discrete(labels = c("Pr", "OA")) +
+    theme(
+      panel.spacing = unit(0.1, "lines"),
+      legend.position = "none",
+      legend.title = element_blank(),
+      strip.background = element_blank(),
+      strip.text = element_text(size = 8, margin = margin(t = 1, b = 1)),
+      axis.title = element_text(size = 8),
+      axis.text = element_text(size = 8))
+
+ggsave("20251021_Figures/SI_Figures/O2_flux_boxplot.png", height = 4, width = 8)
+
+```
+
+
+
+```{r Mech Chem rate calc}
+Net_Rates <- 
+  full_join(NCCR.data, Accretion.data, by = c("ID", "Treatment", "Species", "Experiment")) %>%
+  rename(Accretion_Rate = Day_Rate) %>%
+  rename(NCCR_Rate = perDay) %>%
+  select(1:4, 6:7, 10) %>%
+  cbind(SA_df$SA) %>% rename(SA = "SA_df$SA")
+
+mol_to_gCaCO3 <- 100.0869
+days_to_year  <- 365
+cm2_to_m2     <- 1e-4
+umol_to_mol   <- 1e-6
+g_to_kg       <- 1e-3
+
+chem_umol_cm2_d_to_kg_m2_y <- function(umol_cm2_d){
+  umol_cm2_d * umol_to_mol * mol_to_gCaCO3 * (1 / cm2_to_m2) * days_to_year * g_to_kg}
+
+total_g_frag_d_to_kg_m2_y <- function(g_d, SA_cm2){
+  (g_d / SA_cm2) * (1 / cm2_to_m2) * days_to_year * g_to_kg}
+
+df_out <- Net_Rates %>%
+  mutate(
+    Chemical_kg_m2_y   = chem_umol_cm2_d_to_kg_m2_y(NCCR_Rate),
+    Total_kg_m2_y      = total_g_frag_d_to_kg_m2_y(Accretion_Rate, SA),
+    Mechanical_kg_m2_y = Total_kg_m2_y - Chemical_kg_m2_y,
+    SA_m2              = SA * cm2_to_m2,
+  )
+
+df_out %>% 
+  arrange(desc(Chemical_kg_m2_y)) %>% 
+  select(Experiment, Species, Treatment, SA, Accretion_Rate, Total_kg_m2_y, Chemical_kg_m2_y, Mechanical_kg_m2_y) %>%
+    group_by(Experiment, Species, Treatment) %>%
+  summarise(
+    Chemical_mean   = mean(Chemical_kg_m2_y, na.rm = TRUE),
+    Mechanical_mean = mean(Mechanical_kg_m2_y, na.rm = TRUE),
+    Total_mean      = mean(Total_kg_m2_y, na.rm = TRUE),
+    .groups = "drop"
+  )
+# %>%
+#   write.csv("Mean_ChemMechTot.csv")
+
+```
+
